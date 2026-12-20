@@ -1,0 +1,16 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>タスクの削除</h1>
+<p>次のタスクを削除しますか？削除すると元に戻せません。</p>
+<p class="title">{{ task.title }}</p>
+{% if task.due %}
+<p class="due">期限：{{ task.due }}</p>
+{% endif %}
+{% if task.memo %}
+<p class="memo">{{ task.memo }}</p>
+{% endif %}
+<form method="post" action="{{ url_for('delete', task_id=task.id) }}">
+<button type="submit">削除する</button>
+<a href="{{ url_for('index') }}">取り消す</a>
+</form>
+{% endblock %}

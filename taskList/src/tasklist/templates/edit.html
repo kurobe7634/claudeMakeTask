@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>タスクの編集</h1>
+{% for error in errors %}
+<p class="error">{{ error }}</p>
+{% endfor %}
+<form class="task-form" method="post" action="{{ url_for('save', task_id=task_id) }}">
+<label for="title">タイトル</label>
+<input class="wide" type="text" id="title" name="title" value="{{ form.title }}">
+<label for="due">期限（任意）</label>
+<input type="date" id="due" name="due" max="9999-12-31" value="{{ form.due }}">
+<label for="memo">メモ（任意）</label>
+{# <textarea> の直後の改行は、ブラウザが1つ捨てる。メモの先頭の改行を失わないために置く #}
+<textarea class="wide" id="memo" name="memo" rows="3">
+{{ form.memo }}</textarea>
+<div class="buttons"><button type="submit">保存</button> <a href="{{ url_for('index') }}">取り消す</a></div>
+</form>
+{% endblock %}

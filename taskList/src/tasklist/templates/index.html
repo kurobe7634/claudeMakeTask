@@ -1,0 +1,49 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>タスク管理</h1>
+{% for error in errors %}
+<p class="error">{{ error }}</p>
+{% endfor %}
+<form class="task-form" method="post" action="{{ url_for('add') }}">
+<label for="title">タイトル</label>
+<input class="wide" type="text" id="title" name="title" value="{{ form.title }}">
+<label for="due">期限（任意）</label>
+<input type="date" id="due" name="due" max="9999-12-31" value="{{ form.due }}">
+<label for="memo">メモ（任意）</label>
+{# <textarea> の直後の改行は、ブラウザが1つ捨てる。メモの先頭の改行を失わないために置く #}
+<textarea class="wide" id="memo" name="memo" rows="3">
+{{ form.memo }}</textarea>
+<div class="buttons"><button type="submit">追加</button></div>
+</form>
+{% if tasks %}
+<table>
+<thead>
+<tr><th>状態</th><th>タイトル</th><th>期限</th><th>メモ</th><th>完了</th><th>編集</th><th>削除</th></tr>
+</thead>
+<tbody>
+{% for task in tasks %}
+<tr class="task{% if task.completed %} done{% endif %}">
+<td class="status">{% if task.completed %}完了{% else %}未完了{% endif %}</td>
+<td class="title">{% if task.completed %}<s>{{ task.title }}</s>{% else %}{{ task.title }}{% endif %}</td>
+<td class="due">{{ task.due or "" }}</td>
+<td class="memo">{{ task.memo }}</td>
+<td class="complete">
+{% if task.completed %}
+<form method="post" action="{{ url_for('reopen', task_id=task.id) }}">
+<button type="submit">未完了に戻す</button>
+{% else %}
+<form method="post" action="{{ url_for('complete', task_id=task.id) }}">
+<button type="submit">完了にする</button>
+{% endif %}
+</form>
+</td>
+<td class="edit"><a href="{{ url_for('edit', task_id=task.id) }}">編集</a></td>
+<td class="delete"><a href="{{ url_for('confirm_delete', task_id=task.id) }}">削除</a></td>
+</tr>
+{% endfor %}
+</tbody>
+</table>
+{% else %}
+<p>タスクはありません。</p>
+{% endif %}
+{% endblock %}
