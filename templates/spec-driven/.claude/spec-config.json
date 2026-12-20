@@ -1,0 +1,4 @@
+{
+  "test_command": "{{TEST_COMMAND}}",
+  "ok_exit_codes": {{TEST_OK_EXIT_CODES}}
+}
