@@ -1,0 +1,4 @@
+{
+  "test_command": ".venv/bin/python -m pytest",
+  "ok_exit_codes": [0, 5]
+}

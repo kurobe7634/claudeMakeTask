@@ -1,0 +1,16 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>記録の削除</h1>
+<p>次の記録を削除しますか？削除すると元に戻せません。</p>
+<p>日付：{{ record.date }}</p>
+<p>区分：{{ kind_name }}</p>
+<p>カテゴリ：{{ record.category }}</p>
+<p>金額：{{ record.amount | yen }}</p>
+{% if record.memo %}
+<p>メモ：<span class="memo">{{ record.memo }}</span></p>
+{% endif %}
+<form action="{{ url_for('delete', record_id=record.id) }}" method="post">
+<button>削除する</button>
+<a href="{{ url_for('index', month=month) }}">取り消す</a>
+</form>
+{% endblock %}

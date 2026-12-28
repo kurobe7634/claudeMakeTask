@@ -1,0 +1,82 @@
+{% extends "base.html" %}
+{% macro month_link(label, day) %}
+{%- if day -%}
+<a href="{{ url_for('index', month=day.strftime('%Y-%m')) }}">{{ label }}</a>
+{%- else -%}
+<span class="disabled">{{ label }}</span>
+{%- endif -%}
+{% endmacro %}
+{% block head %}
+<script src="{{ url_for('static', filename='form.js') }}" defer></script>
+{% endblock %}
+{% block content %}
+<h1>家計簿</h1>
+{% for error in errors %}
+<p class="error">{{ error }}</p>
+{% endfor %}
+<form class="record-form" action="{{ url_for('add') }}" method="post" autocomplete="off" novalidate>
+<input type="hidden" name="month" value="{{ first_day.strftime('%Y-%m') }}">
+<span>区分</span>
+<div>
+{% for kind, name in kind_names.items() %}
+<label><input type="radio" name="kind" value="{{ kind }}"{% if form.kind == kind %} checked{% endif %}> {{ name }}</label>
+{% endfor %}
+</div>
+<label for="date">日付</label>
+<input type="date" id="date" name="date" min="{{ min_date }}" max="{{ max_date }}" value="{{ form.date }}">
+<label for="amount">金額（円）</label>
+<input type="text" id="amount" name="amount" inputmode="numeric" value="{{ form.amount }}">
+<label for="category">カテゴリ</label>
+<select id="category" name="category">
+<option value="">選んでください</option>
+{% for kind, names in categories.items() %}
+<optgroup label="{{ kind_names[kind] }}" data-kind="{{ kind }}">
+{% for name in names %}
+<option value="{{ name }}"{% if form.kind == kind and form.category == name %} selected{% endif %}>{{ name }}</option>
+{% endfor %}
+</optgroup>
+{% endfor %}
+</select>
+<label for="memo">メモ（任意）</label>
+<input type="text" id="memo" name="memo" class="wide" value="{{ form.memo }}">
+<div class="buttons"><button>登録</button></div>
+</form>
+<nav>
+{{ month_link("前の月", previous) }}
+<strong class="current-month">{{ first_day.year }}年{{ first_day.month }}月</strong>
+{{ month_link("次の月", following) }}
+</nav>
+<p class="totals">
+<span>収入合計 {{ month.income | yen }}</span>
+<span>支出合計 {{ month.expense | yen }}</span>
+<span>差額 {{ (month.income - month.expense) | yen }}</span>
+</p>
+{% if month.records %}
+<table>
+<thead>
+<tr>
+<th>日付</th>
+<th>区分</th>
+<th>カテゴリ</th>
+<th class="amount">金額</th>
+<th>メモ</th>
+<th>削除</th>
+</tr>
+</thead>
+<tbody>
+{% for record in month.records %}
+<tr class="record">
+<td>{{ record.date }}</td>
+<td class="{{ record.kind }}">{{ kind_names[record.kind] }}</td>
+<td>{{ record.category }}</td>
+<td class="amount">{{ record.amount | yen }}</td>
+<td class="memo">{{ record.memo }}</td>
+<td class="delete"><a href="{{ url_for('confirm_delete', record_id=record.id) }}">削除</a></td>
+</tr>
+{% endfor %}
+</tbody>
+</table>
+{% else %}
+<p>この月の記録はありません。</p>
+{% endif %}
+{% endblock %}

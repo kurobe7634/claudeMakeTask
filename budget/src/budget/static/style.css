@@ -1,0 +1,97 @@
+body {
+  max-width: 960px;
+  margin: 0 auto;
+  padding: 0 16px;
+}
+
+.error {
+  color: #c00;
+}
+
+.record-form {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 12px 16px;
+  align-items: center;
+  border: 1px solid #999;
+  padding: 16px;
+  margin-bottom: 24px;
+}
+
+.record-form input, .record-form select {
+  box-sizing: border-box;
+  justify-self: start;
+  padding: 6px;
+  font: inherit;
+}
+
+.record-form .wide {
+  width: 100%;
+}
+
+.record-form .buttons {
+  grid-column: 2;
+}
+
+.record-form button {
+  border: none;
+  border-radius: 4px;
+  padding: 8px 32px;
+  background: #1a5fb4;
+  color: #fff;
+  font: inherit;
+  cursor: pointer;
+}
+
+nav > *, .totals > * {
+  margin-right: 16px;
+}
+
+.disabled {
+  color: #666;
+}
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+th, td {
+  border: 1px solid #999;
+  padding: 8px;
+  text-align: left;
+  vertical-align: top;
+  white-space: nowrap;
+}
+
+th {
+  background: #1a5fb4;
+  color: #fff;
+}
+
+.amount {
+  text-align: right;
+}
+
+.memo {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.income {
+  color: #1a5fb4;
+}
+
+.expense {
+  color: #c00;
+}
+
+td.delete a {
+  display: inline-block;
+  border: 1px solid #999;
+  border-radius: 4px;
+  padding: 4px 8px;
+  background: #f6f6f6;
+  color: #c00;
+  text-decoration: none;
+}
