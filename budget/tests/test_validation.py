@@ -165,3 +165,31 @@ def test_すべての項目に誤りがあれば決まった順に1つずつ返�
     assert errors(kind="", date="", amount="", category="", memo="\n") == [
         KIND, DATE_EMPTY, AMOUNT_EMPTY, CATEGORY_EMPTY, MEMO_NEWLINE,
     ]
+
+
+class TestOpeningBalance:
+    @pytest.mark.parametrize(
+        ("text", "expected"),
+        [("0", 0), ("1", 1), ("999999999", 999_999_999), ("0100", 100), ("000", 0),
+         ("0" * 5000 + "1", 1)],
+    )
+    def test_正しい金額(self, text, expected):
+        assert validation.validate_opening_balance(text) == (expected, [])
+
+    def test_空(self):
+        _, errors = validation.validate_opening_balance("")
+        assert errors == ["最初の金額を入力してください。"]
+
+    @pytest.mark.parametrize("text", ["1000000000", "9" * 5000])
+    def test_範囲の外(self, text):
+        _, errors = validation.validate_opening_balance(text)
+        assert errors == ["最初の金額は0円から999,999,999円までで入力してください。"]
+
+    @pytest.mark.parametrize(
+        "text",
+        ["-5", "+5", "1.5", "1,000", "１００", "abc", " 100", "100 ", "　100",
+         " ", "100\n", "1_000", "²"],
+    )
+    def test_半角数字以外を含む(self, text):
+        _, errors = validation.validate_opening_balance(text)
+        assert errors == ["最初の金額は半角数字だけで入力してください。"]

@@ -1,3 +1,4 @@
+import datetime
 import os
 import sqlite3
 import stat
@@ -73,9 +74,10 @@ def rows(db):
 
 
 def assert_new_file(path):
-    """design 3.2 の形の、空のファイルであることを確かめる。"""
+    """版2の形の、空のファイルであることを確かめる。"""
     with closing(sqlite3.connect(path)) as conn:
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 1
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 2
+        assert conn.execute("SELECT * FROM settings").fetchall() == [(1, 0)]
         # name, type, notnull, pk
         columns = [
             (r[1], r[2], r[3], r[5])
@@ -116,8 +118,9 @@ class TestPrepare:
     def test_0バイトのファイルも同じ形になる(self, db):
         db.path.parent.mkdir()
         db.path.touch()
-        db.prepare()
+        assert db.prepare() is None
         assert_new_file(db.path)
+        assert os.listdir(db.path.parent) == [db.path.name]
 
     def test_途中の親フォルダがなくても作る(self, tmp_path):
         path = tmp_path / "a" / "b" / "budget.db"
@@ -142,8 +145,8 @@ class TestPrepare:
         db.path.write_bytes("これはデータベースではありません".encode() * 100)
         assert_refused_without_change(db)
 
-    @pytest.mark.parametrize("version", [0, 2])
-    def test_版が1でないファイルはエラーで中身は変わらない(self, db, version):
+    @pytest.mark.parametrize("version", [0, 3])
+    def test_版が1でも2でもないファイルはエラーで中身は変わらない(self, db, version):
         make_file(db.path, *store.SCHEMA, f"PRAGMA user_version = {version}")
         assert_refused_without_change(db)
 
@@ -355,3 +358,256 @@ def test_登録と削除の途中で失敗すると操作の前のまま(ready, 
         else:
             ready.delete(1)
     assert rows(ready) == [(1, *FOOD)]
+
+
+def make_version_1(path):
+    """前の版（収支の記録 v1）のアプリが作るファイルを、直接作る。"""
+    make_file(
+        path,
+        *store.SCHEMA,
+        *(f"INSERT INTO records (kind, date, amount, category, memo) VALUES {r}"
+          for r in (SALARY, FOOD)),
+        "PRAGMA user_version = 1",
+    )
+
+
+VERSION_1_ROWS = [(1, *SALARY), (2, *FOOD)]
+
+
+def read_file(path):
+    """(版, 壊れていないか, 記録の全行) を、Store を通さずに読む。"""
+    with closing(sqlite3.connect(f"{path.as_uri()}?mode=ro", uri=True)) as conn:
+        return (
+            conn.execute("PRAGMA user_version").fetchone()[0],
+            conn.execute("PRAGMA quick_check").fetchall(),
+            conn.execute("SELECT * FROM records ORDER BY id").fetchall(),
+        )
+
+
+class TestBackUp:
+    @pytest.fixture
+    def old(self, db):
+        make_version_1(db.path)
+        return db
+
+    def files(self, db):
+        return sorted(os.listdir(db.path.parent))
+
+    def test_同じフォルダに同じ中身の控えができ元は変わらない(self, old):
+        before = old.path.read_bytes()
+        backup = old.back_up()
+        assert backup == old.path.with_name("budget-v1.db")
+        assert backup.is_absolute()
+        assert read_file(backup) == (1, [("ok",)], VERSION_1_ROWS)
+        assert old.path.read_bytes() == before
+        assert self.files(old) == ["budget-v1.db", "budget.db"]
+
+    def test_控えを元の名前に戻すとそのまま使える(self, old):
+        backup = old.back_up()
+        os.replace(backup, old.path)
+        assert rows(old) == VERSION_1_ROWS
+
+    def test_同じ名前があれば上書きせず空いている番号を付ける(self, old):
+        first, second = (old.path.with_name(n) for n in ("budget-v1.db", "budget-v1-2.db"))
+        first.write_bytes(b"first")
+        assert old.back_up() == second
+        second.write_bytes(b"second")
+        third = old.back_up()
+        assert third == old.path.with_name("budget-v1-3.db")
+        assert read_file(third)[2] == VERSION_1_ROWS
+        assert (first.read_bytes(), second.read_bytes()) == (b"first", b"second")
+
+    @pytest.mark.parametrize("left", [b"", b"broken" * 5000])
+    def test_前に残ったtmpがあっても正しい控えができる(self, old, left):
+        old.path.with_name("budget-v1.db.tmp").write_bytes(left)
+        assert read_file(old.back_up()) == (1, [("ok",)], VERSION_1_ROWS)
+        assert self.files(old) == ["budget-v1.db", "budget.db"]
+
+    def assert_failed_without_change(self, db):
+        before = db.path.read_bytes()
+        with pytest.raises(StorageError) as e:
+            db.back_up()
+        assert e.value.path == db.path
+        assert db.path.read_bytes() == before
+        assert self.files(db) == ["budget.db"]
+
+    def test_名前を変えるところで失敗すると控えは残らない(self, old, monkeypatch):
+        def fail(*_):
+            raise OSError("テスト")
+
+        monkeypatch.setattr(Path, "rename", fail)
+        self.assert_failed_without_change(old)
+
+    def test_写したものが壊れていれば控えにしない(self, old):
+        with closing(sqlite3.connect(old.path)) as conn:
+            conn.executemany(INSERT, [("expense", "2026-12-26", 1, "食費", "あ" * 100)] * 500)
+            conn.commit()
+        data = bytearray(old.path.read_bytes())
+        middle = len(data) // 2 // 4096 * 4096
+        data[middle : middle + 4096] = b"\xff" * 4096
+        old.path.write_bytes(data)
+        self.assert_failed_without_change(old)
+
+    def test_フォルダに書き込めなければエラー(self, old):
+        folder = old.path.parent
+        folder.chmod(0o500)
+        try:
+            if os.access(folder, os.W_OK):
+                pytest.skip("この利用者には、読み取り専用の設定が効かない")
+            self.assert_failed_without_change(old)
+        finally:
+            folder.chmod(0o700)
+
+
+def corrupt_middle(path):
+    """記録を増やしてから、途中の1ページを壊す。"""
+    with closing(sqlite3.connect(path)) as conn:
+        conn.executemany(INSERT, [("expense", "2026-12-26", 1, "食費", "あ" * 100)] * 500)
+        conn.commit()
+    data = bytearray(path.read_bytes())
+    middle = len(data) // 2 // 4096 * 4096
+    data[middle : middle + 4096] = b"\xff" * 4096
+    path.write_bytes(data)
+
+
+class TestUpgrade:
+    @pytest.fixture
+    def old(self, db):
+        make_version_1(db.path)
+        return db
+
+    def settings(self, db):
+        with db.connect() as conn:
+            return [tuple(r) for r in conn.execute("SELECT * FROM settings")]
+
+    def test_控えができて版2になり記録は変わらない(self, old):
+        backup = old.prepare()
+        assert backup == old.path.with_name("budget-v1.db")
+        assert read_file(backup) == (1, [("ok",)], VERSION_1_ROWS)
+        assert read_file(old.path) == (2, [("ok",)], VERSION_1_ROWS)
+        assert self.settings(old) == [(1, 0)]
+
+    def test_2回目の起動では何も変わらない(self, old):
+        old.prepare()
+        before = old.path.read_bytes()
+        assert old.prepare() is None
+        assert old.path.read_bytes() == before
+        assert sorted(os.listdir(old.path.parent)) == ["budget-v1.db", "budget.db"]
+
+    def test_変えた後も登録と削除ができIDは使い回さない(self, old):
+        old.prepare()
+        assert old.delete(2).id == 2
+        assert old.add(*FOOD) == 3
+
+    def test_途中が壊れていれば変えない(self, old):
+        corrupt_middle(old.path)
+        assert_refused_without_change(old)
+
+    def test_読み取り専用なら変えない(self, old):
+        old.path.chmod(0o400)
+        if os.access(old.path, os.W_OK):
+            pytest.skip("この利用者には、読み取り専用の設定が効かない")
+        assert_refused_without_change(old)
+
+    def test_控えを作れなければ変えない(self, old, monkeypatch):
+        def fail(*_):
+            raise OSError("テスト")
+
+        monkeypatch.setattr(Path, "rename", fail)
+        assert_refused_without_change(old)
+
+    def test_表を足す途中で失敗すると版1のまま残り次の起動で変わる(self, old, monkeypatch):
+        before = old.path.read_bytes()
+        with monkeypatch.context() as m:
+            m.setattr(store, "SETTINGS_SCHEMA", (store.SETTINGS_SCHEMA[0], "SELECT broken"))
+            with pytest.raises(StorageError):
+                old.prepare()
+        assert old.path.read_bytes() == before
+        assert read_file(old.path) == (1, [("ok",)], VERSION_1_ROWS)
+
+        old.prepare()
+        assert read_file(old.path) == (2, [("ok",)], VERSION_1_ROWS)
+
+
+class TestCheckSettings:
+    def change(self, db, *statements):
+        db.prepare()
+        make_file(db.path, *statements)
+
+    @pytest.mark.parametrize(
+        "statement",
+        [
+            "DROP TABLE settings",
+            "DELETE FROM settings",
+            "UPDATE settings SET opening_balance = -1",
+            "UPDATE settings SET opening_balance = 1000000000",
+            "UPDATE settings SET opening_balance = 'abc'",
+            "UPDATE settings SET opening_balance = 1.5",
+        ],
+    )
+    def test_正しくなければエラーで中身は変わらない(self, db, statement):
+        self.change(db, statement)
+        assert_refused_without_change(db)
+
+    @pytest.mark.parametrize("amount", [0, 999_999_999])
+    def test_範囲の両端は通る(self, db, amount):
+        self.change(db, f"UPDATE settings SET opening_balance = {amount}")
+        assert db.prepare() is None
+
+
+class TestBalance:
+    TODAY = datetime.date(2026, 12, 28)
+
+    def test_今日の記録は入り明日の記録は入らない(self, ready):
+        ready.set_opening_balance(10_000)
+        ready.add("income", "2026-12-28", 500, "給与", "")
+        ready.add(*expense("2026-12-28", 30))
+        ready.add("income", "2026-12-29", 7_000, "給与", "")
+        ready.add(*expense("2026-12-29", 2_000))
+        assert ready.balance(self.TODAY) == 10_470
+        assert ready.balance(self.TODAY + datetime.timedelta(days=1)) == 15_470
+
+    def test_ほかの月と年の記録も入りマイナスにもなる(self, ready):
+        ready.add("income", "2000-01-01", 1_000, "給与", "")
+        ready.add(*expense("2025-06-30", 5_000))
+        ready.add(*expense("2026-11-30", 1_000))
+        ready.add(*expense("2099-12-31", 90_000))
+        assert ready.balance(self.TODAY) == -5_000
+
+    def test_設定も記録もなければ0(self, ready):
+        assert ready.opening_balance() == 0
+        assert ready.balance(self.TODAY) == 0
+
+    def test_記録がなくても最初の金額は入る(self, ready):
+        ready.set_opening_balance(300)
+        assert ready.balance(self.TODAY) == 300
+
+    def test_登録と削除で変わる(self, ready):
+        record_id = ready.add(*FOOD)
+        assert ready.balance(self.TODAY) == -1980
+        ready.delete(record_id)
+        assert ready.balance(self.TODAY) == 0
+
+
+class TestOpeningBalance:
+    def test_保存して開き直しても残り最後の値になる(self, ready):
+        for amount in (999_999_999, 100_000):
+            ready.set_opening_balance(amount)
+            again = Store(ready.path)
+            assert again.prepare() is None
+            assert again.opening_balance() == amount
+
+    def test_変えても記録と月の合計は変わらない(self, ready):
+        ready.add(*SALARY)
+        ready.add(*FOOD)
+        before = rows(ready), ready.month(2026, 12)
+        ready.set_opening_balance(100_000)
+        assert (rows(ready), ready.month(2026, 12)) == before
+
+    @pytest.mark.parametrize("operation", ["balance", "opening_balance", "set_opening_balance"])
+    def test_ファイルがなくなるとエラー(self, ready, operation):
+        ready.path.unlink()
+        argument = {"balance": [TestBalance.TODAY], "opening_balance": [], "set_opening_balance": [1]}
+        with pytest.raises(StorageError):
+            getattr(ready, operation)(*argument[operation])
+        assert not ready.path.exists()

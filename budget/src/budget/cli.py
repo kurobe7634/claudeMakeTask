@@ -23,9 +23,12 @@ def run(port: int = PORT) -> int:
     """port はテストのためのもので、コマンドからは指定できない。"""
     store = Store(data_file())
     try:
-        store.prepare()
+        backup = store.prepare()
     except StorageError as e:
         return _fail(f"データを読み書きできません。（ファイル：{e.path}）", 1)
+    if backup:
+        # 次の起動では出ないため、ポートのエラーで終わる場合にも伝わるように先に出す
+        print(f"データを新しい形に変えました。元のデータの控え：{backup}", flush=True)
 
     try:
         server = create_server(

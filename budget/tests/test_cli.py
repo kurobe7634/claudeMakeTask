@@ -13,6 +13,7 @@ from urllib.request import urlopen
 import pytest
 
 from budget import store
+from test_store import VERSION_1_ROWS, make_version_1, read_file
 
 COMMAND = Path(sys.executable).parent / "budget"
 
@@ -112,6 +113,15 @@ class TestRunning:
         with running() as (_, url):
             assert get(url + month) == before
 
+    def test_起動し直しても最初の金額が残っている(self):
+        with running() as (process, url):
+            shown = post(url + "opening-balance", amount="100000")
+            assert "100,000円" in shown
+            stop(process)
+        with running() as (_, url):
+            assert get(url) == shown
+            assert 'value="100000"' in get(url + "opening-balance")
+
 
 class TestArguments:
     @pytest.mark.parametrize("argument", ["x", "--help", ""])
@@ -194,3 +204,50 @@ class TestBrokenData:
             code, _, err = run_to_end(used.getsockname()[1])
         assert code == 1
         assert err == f"エラー：データを読み書きできません。（ファイル：{path}）\n"
+
+
+class TestUpgrade:
+    def notice(self, name="budget-v1.db"):
+        path = store.data_file().with_name(name)
+        return f"データを新しい形に変えました。元のデータの控え：{path}\n"
+
+    def test_形を変えたときだけ起動の案内の前に控えの場所を出す(self):
+        make_version_1(store.data_file())
+        with start() as process:
+            try:
+                assert process.stdout.readline() == self.notice()
+                assert process.stdout.readline().startswith("家計簿を起動しました：")
+                stop(process)
+            finally:
+                process.kill()
+        assert read_file(store.data_file().with_name("budget-v1.db"))[2] == VERSION_1_ROWS
+
+        with running() as (process, _):  # 1行目が起動の案内であることも確かめる
+            stop(process)
+
+    def test_控えを作れなければ文言を出して終わり中身は変わらない(self):
+        path = store.data_file()
+        make_version_1(path)
+        before = path.read_bytes()
+        # 書きかけの控えの名前をフォルダでふさぎ、控えだけを作れなくする
+        path.with_name("budget-v1.db.tmp").mkdir()
+        assert run_to_end() == (
+            1,
+            "",
+            f"エラー：データを読み書きできません。（ファイル：{path}）\n",
+        )
+        assert path.read_bytes() == before
+        assert not path.with_name("budget-v1.db").exists()
+
+    def test_ポートが使用中でも控えの場所を出す(self):
+        make_version_1(store.data_file())
+        store.data_file().with_name("budget-v1.db").write_bytes(b"old")
+        with socket.create_server(("127.0.0.1", 0)) as used:
+            port = used.getsockname()[1]
+            result = run_to_end(port)
+        assert result == (
+            1,
+            self.notice("budget-v1-2.db"),
+            f"エラー：ポート{port}は使用中です。"
+            "すでに起動していないか確認してください。\n",
+        )

@@ -11,6 +11,10 @@
 {% endblock %}
 {% block content %}
 <h1>家計簿</h1>
+<p class="balance">
+現在の残高 <strong>{{ balance | yen }}</strong>
+<a href="{{ url_for('opening_balance') }}">最初の金額を設定</a>
+</p>
 {% for error in errors %}
 <p class="error">{{ error }}</p>
 {% endfor %}

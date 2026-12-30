@@ -16,6 +16,7 @@ CATEGORIES = {
 MIN_DATE = datetime.date(2000, 1, 1)
 MAX_DATE = datetime.date(2099, 12, 31)
 MAX_AMOUNT = 99_999_999
+MAX_OPENING_BALANCE = 999_999_999
 MAX_MEMO_LENGTH = 100
 
 
@@ -33,7 +34,7 @@ class Checked:
 
 def validate(kind: str, date: str, amount: str, category: str, memo: str) -> Checked:
     """5項目を調べる。誤りの文言は、1項目に1つまで、項目の順に入れる。"""
-    clean_amount, amount_error = _check_amount(amount)
+    clean_amount, amount_error = _check_yen(amount, "金額", 1, MAX_AMOUNT)
     clean_memo = memo.strip()
     found = (
         None if kind in CATEGORIES else "区分を選んでください。",
@@ -52,6 +53,12 @@ def validate(kind: str, date: str, amount: str, category: str, memo: str) -> Che
     )
 
 
+def validate_opening_balance(text: str) -> tuple[int, list[str]]:
+    """最初の金額を調べ、(整えた金額, 誤りの文言のリスト) を返す。"""
+    amount, error = _check_yen(text, "最初の金額", 0, MAX_OPENING_BALANCE)
+    return amount, [error] if error else []
+
+
 def _date_error(text: str) -> str | None:
     if not text:
         return "日付を入力してください。"
@@ -68,15 +75,18 @@ def _date_error(text: str) -> str | None:
     return None
 
 
-def _check_amount(text: str) -> tuple[int, str | None]:
+def _check_yen(
+    text: str, name: str, minimum: int, maximum: int
+) -> tuple[int, str | None]:
+    """円の金額を調べる。name は、文言に出す項目の名前。"""
     if not text:
-        return 0, "金額を入力してください。"
+        return 0, f"{name}を入力してください。"
     if not re.fullmatch(r"[0-9]+", text):
-        return 0, "金額は半角数字だけで入力してください。"
-    digits = text.lstrip("0")
+        return 0, f"{name}は半角数字だけで入力してください。"
+    digits = text.lstrip("0") or "0"
     # とても長い数字は int() がエラーにするため、先に桁数を確かめる
-    if not digits or len(digits) > len(str(MAX_AMOUNT)):
-        return 0, f"金額は1円から{MAX_AMOUNT:,}円までで入力してください。"
+    if len(digits) > len(str(maximum)) or not minimum <= int(digits) <= maximum:
+        return 0, f"{name}は{minimum:,}円から{maximum:,}円までで入力してください。"
     return int(digits), None
 
 

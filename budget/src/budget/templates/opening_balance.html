@@ -1,0 +1,16 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>最初の金額の設定</h1>
+{% for error in errors %}
+<p class="error">{{ error }}</p>
+{% endfor %}
+<p>家計簿を付け始める前に持っていたお金の合計を入力してください。</p>
+<form class="record-form" action="{{ url_for('save_opening_balance') }}" method="post" autocomplete="off">
+<label for="amount">最初の金額（円）</label>
+<input type="text" id="amount" name="amount" inputmode="numeric" value="{{ amount }}">
+<div class="buttons">
+<button>保存</button>
+<a href="{{ url_for('index') }}">取り消す</a>
+</div>
+</form>
+{% endblock %}

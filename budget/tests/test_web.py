@@ -694,9 +694,9 @@ def test_ほかのサイトから読み込むファイルがない(client, recor
     records.add(*FOOD)
     pages = [
         client.get("/"), post(client, amount=""), client.get("/nothing"),
-        client.get("/records/1/delete"),
+        client.get("/records/1/delete"), client.get("/opening-balance"),
     ]
-    assert [r.status_code for r in pages] == [200, 400, 404, 200]
+    assert [r.status_code for r in pages] == [200, 400, 404, 200, 200]
     links = [
         n.attrs[name]
         for r in pages for n in parse(r).all()
@@ -876,3 +876,188 @@ class TestAcceptance:
         assert r.status_code == 400
         assert errors(parse(r)) == [message]
         assert rows_of(records) == []
+
+
+def shown_balance(page):
+    """「現在の残高」の行にある金額。"""
+    row = page.one("p", "balance")
+    amount = row.one("strong").text
+    assert " ".join(row.text.split()).startswith(f"現在の残高 {amount}")
+    return amount
+
+
+class TestBalanceRow:
+    def test_見出しのすぐ下にありエラーはその下に出る(self, client):
+        page = parse(post(client, amount=""))
+        blocks = [
+            n for n in page.one("body").all() if n.tag in ("h1", "p", "form", "nav")
+        ]
+        assert [n.attrs.get("class", n.tag) for n in blocks[:4]] == [
+            "h1", "balance", "error", "record-form",
+        ]
+        assert blocks[0].text == "家計簿"
+
+    def test_どの月を表示しても同じでほかの月の記録も入る(self, client, records):
+        records.set_opening_balance(100_000)
+        records.add("income", "2020-01-31", 5_000, "給与", "")
+        records.add("expense", "2026-11-30", 2_000, "食費", "")
+        records.add(*FOOD)
+        for path in ("/", "/?month=2000-01", "/?month=2026-11", "/?month=2099-12"):
+            assert shown_balance(get_page(client, path)) == "101,020円"
+
+    @pytest.mark.parametrize(
+        ("utc", "expected"),
+        [
+            ((2026, 12, 27, 14, 59, 59), "10円"),
+            ((2026, 12, 27, 15, 0, 0), "210円"),
+        ],
+    )
+    def test_日本時間の日付が変わると明日の記録が入る(self, records, utc, expected):
+        records.add("income", "2026-12-27", 10, "給与", "")
+        records.add("income", "2026-12-28", 200, "給与", "")
+        now = datetime.datetime(*utc, tzinfo=datetime.timezone.utc)
+        app = web.create_app(records, lambda: web.today_in_japan(now))
+        assert shown_balance(get_page(app.test_client())) == expected
+
+    @pytest.mark.parametrize(
+        ("date", "after"),
+        [("2025-03-31", "3,020円"), ("2026-12-27", "3,020円"), ("2026-12-28", "5,000円")],
+        ids=["過去", "今日", "明日"],
+    )
+    def test_登録と削除の直後に変わるのは今日以前の記録だけ(
+        self, client, records, date, after
+    ):
+        records.set_opening_balance(5_000)
+        r = post(client, date=date)
+        assert shown_balance(get_page(client, r.headers["Location"])) == after
+        r = client.post("/records/1/delete")
+        assert shown_balance(get_page(client, r.headers["Location"])) == "5,000円"
+
+    def test_マイナスの形(self, client, records):
+        records.add("expense", "2026-12-01", 5_000, "食費", "")
+        assert shown_balance(get_page(client)) == "-5,000円"
+
+    def test_記録も設定もなければ0円(self, client):
+        assert shown_balance(get_page(client)) == "0円"
+
+    def test_入力の誤りと記録がないときの画面にも出る(self, client, records):
+        records.set_opening_balance(1_000)
+        for r, status in (
+            (post(client, amount=""), 400),
+            (client.get("/records/9/delete"), 404),
+            (client.post("/records/9/delete"), 404),
+        ):
+            assert r.status_code == status
+            assert shown_balance(parse(r)) == "1,000円"
+
+    def test_金額を大きな太字にする指定がある(self):
+        rule = css_rules()[".balance strong"]
+        assert (rule["font-size"], rule["font-weight"]) == ("1.5em", "bold")
+
+
+def save_opening_balance(client, amount, **headers):
+    return client.post("/opening-balance", data={"amount": amount}, headers=headers)
+
+
+class TestOpeningBalancePage:
+    PATH = "/opening-balance"
+
+    def test_一覧画面の残高の横にリンクがある(self, client):
+        link = get_page(client).one("p", "balance").one("a")
+        assert (link.text, link.attrs["href"]) == ("最初の金額を設定", self.PATH)
+
+    def test_画面の内容(self, client):
+        page = get_page(client, self.PATH)
+        assert page.one("title").text == "家計簿"
+        assert page.one("h1").text == "最初の金額の設定"
+        assert page.one("p").text == (
+            "家計簿を付け始める前に持っていたお金の合計を入力してください。"
+        )
+        form = page.one("form")
+        assert (form.attrs["action"], form.attrs["method"]) == (self.PATH, "post")
+        assert form.one("button").text == "保存"
+        assert form.one("a", href="/").text == "取り消す"
+        assert form.one("input").attrs["value"] == "0"
+
+    def test_入力欄の作りと見た目(self, client):
+        form = get_page(client, self.PATH).one("form", "record-form")
+        assert form.attrs["autocomplete"] == "off"
+        field = form.one("input", name="amount")
+        assert (field.attrs["type"], field.attrs["inputmode"]) == ("text", "numeric")
+        assert not {"required", "maxlength"} & set(field.attrs)
+        assert form.one("label").text == "最初の金額（円）"
+        assert form.one("label").attrs["for"] == field.attrs["id"]
+        assert form.one("div", "buttons").one("button")
+
+    def test_今の設定がカンマなしで入り開いただけでは変わらない(self, client, records):
+        records.set_opening_balance(1_234_567)
+        page = get_page(client, self.PATH)
+        assert page.one("input").attrs["value"] == "1234567"
+        assert records.opening_balance() == 1_234_567
+
+    def test_保存すると今月の一覧へ移動し残高が変わる(self, client, records):
+        records.add(*FOOD)
+        for amount, shown in (
+            ("100000", "98,020円"),
+            ("0", "-1,980円"),
+            ("999999999", "999,998,019円"),
+            ("0500", "-1,480円"),
+        ):
+            r = save_opening_balance(client, amount)
+            assert (r.status_code, r.headers["Location"]) == (303, "/")
+            assert shown_balance(get_page(client)) == shown
+        assert records.opening_balance() == 500
+
+    @pytest.mark.parametrize(
+        ("amount", "message"),
+        [
+            ("", "最初の金額を入力してください。"),
+            (" 1,000", "最初の金額は半角数字だけで入力してください。"),
+            ("-5", "最初の金額は半角数字だけで入力してください。"),
+            ("1.5", "最初の金額は半角数字だけで入力してください。"),
+            ("1,000", "最初の金額は半角数字だけで入力してください。"),
+            ("１００", "最初の金額は半角数字だけで入力してください。"),
+            ("abc", "最初の金額は半角数字だけで入力してください。"),
+            ('"><b>１', "最初の金額は半角数字だけで入力してください。"),
+            ("1000000000", "最初の金額は0円から999,999,999円までで入力してください。"),
+        ],
+    )
+    def test_誤りがあれば保存せず値を残す(self, client, records, amount, message):
+        records.set_opening_balance(300)
+        r = save_opening_balance(client, amount)
+        assert r.status_code == 400
+        page = parse(r)
+        blocks = [n for n in page.one("body").all() if n.tag in ("h1", "p", "form")]
+        assert [n.tag for n in blocks] == ["h1", "p", "p", "form"]
+        assert blocks[0].text == "最初の金額の設定"
+        assert blocks[1].attrs["class"] == "error"
+        assert errors(page) == [message]
+        assert page.one("input").attrs["value"] == amount
+        assert records.opening_balance() == 300
+
+    def test_項目が送られてこなければ空として扱う(self, client, records):
+        records.set_opening_balance(300)
+        r = client.post(self.PATH)
+        assert r.status_code == 400
+        assert errors(parse(r)) == ["最初の金額を入力してください。"]
+        assert records.opening_balance() == 300
+
+    def test_ほかのサイトからは表示も保存もできない(self, client, records):
+        records.set_opening_balance(300)
+        for r in (
+            save_opening_balance(client, "1", Origin="http://example.com"),
+            save_opening_balance(client, "1", Host="example.com"),
+            client.get(self.PATH, headers={"Host": "example.com"}),
+        ):
+            assert r.status_code == 403
+            assert r.headers["X-Frame-Options"] == "DENY"
+        assert records.opening_balance() == 300
+
+    def test_どの応答でも埋め込みを断る(self, client):
+        for r, status in (
+            (client.get(self.PATH), 200),
+            (save_opening_balance(client, "1"), 303),
+            (save_opening_balance(client, ""), 400),
+        ):
+            assert r.status_code == status
+            assert r.headers.getlist("X-Frame-Options") == ["DENY"]

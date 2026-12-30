@@ -1,4 +1,4 @@
-"""10,000件での応答時間（design 4.3）。"""
+"""10,000件での応答時間（収支の設計 4.3、残高表示の設計 4.2）。"""
 
 import datetime
 import time
@@ -19,7 +19,7 @@ def fill(records):
     """表示する月（2026年12月）に100件、ほかの99か月に100件ずつ入れる。"""
     months = [(2026, 12)] + [(2018 + i // 12, i % 12 + 1) for i in range(99)]
     rows = [
-        ("expense", f"{year}-{month:02}-{i % 28 + 1:02}", 99_999_999, "水道光熱費", MEMO)
+        ("expense", f"{year}-{month:02}-{i % TODAY.day + 1:02}", 99_999_999, "水道光熱費", MEMO)
         for year, month in months
         for i in range(SHOWN)
     ]
@@ -37,7 +37,10 @@ def records(data_dir):
     s.prepare()
     fill(s)
     with s.connect() as conn:
-        assert conn.execute("SELECT COUNT(*) FROM records").fetchone()[0] == TOTAL
+        # 残高の計算に入る記録が一番多い場合で測るため、すべて今日以前にする
+        assert conn.execute(
+            "SELECT COUNT(*), SUM(date <= ?) FROM records", (TODAY.isoformat(),)
+        ).fetchone()[:] == (TOTAL, TOTAL)
     assert len(s.month(2026, 12).records) == SHOWN
     return s
 
@@ -54,6 +57,8 @@ REQUESTS = {
     "登録": ("POST", "/records", FORM, 303),
     "削除の確認画面": ("GET", "/records/1/delete", None, 200),
     "削除": ("POST", "/records/1/delete", None, 303),
+    "最初の金額の設定画面": ("GET", "/opening-balance", None, 200),
+    "最初の金額の保存": ("POST", "/opening-balance", {"amount": "999999999"}, 303),
 }
 
 

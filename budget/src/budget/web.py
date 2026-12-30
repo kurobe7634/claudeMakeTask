@@ -8,7 +8,13 @@ from flask import Flask, abort, redirect, render_template, request, url_for
 from werkzeug.routing import BaseConverter
 
 from budget.store import RecordNotFound, StorageError, Store
-from budget.validation import CATEGORIES, MAX_DATE, MIN_DATE, validate
+from budget.validation import (
+    CATEGORIES,
+    MAX_DATE,
+    MIN_DATE,
+    validate,
+    validate_opening_balance,
+)
 
 LOCAL_HOST = re.compile(r"(127\.0\.0\.1|localhost)(:[0-9]+)?", re.IGNORECASE)
 MONTH = re.compile(r"([0-9]{4})-(0[1-9]|1[0-2])")
@@ -75,6 +81,7 @@ def create_app(store: Store, today: Callable[[], datetime.date]) -> Flask:
             previous=_previous_month(first_day),
             following=_next_month(first_day),
             month=store.month(first_day.year, first_day.month),
+            balance=store.balance(today()),
             kind_names=KIND_NAMES,
             categories=CATEGORIES,
             min_date=MIN_DATE,
@@ -119,6 +126,20 @@ def create_app(store: Store, today: Callable[[], datetime.date]) -> Flask:
     def delete(record_id):
         record = store.delete(record_id)
         return redirect(url_for("index", month=record.date[:7]), 303)
+
+    @app.get("/opening-balance")
+    def opening_balance():
+        return render_template("opening_balance.html", amount=store.opening_balance())
+
+    @app.post("/opening-balance")
+    def save_opening_balance():
+        text = request.form.get("amount", "")
+        amount, errors = validate_opening_balance(text)
+        if errors:
+            page = render_template("opening_balance.html", amount=text, errors=errors)
+            return page, 400
+        store.set_opening_balance(amount)
+        return redirect(url_for("index"), 303)
 
     @app.errorhandler(RecordNotFound)
     def record_not_found(_):
